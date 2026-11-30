@@ -1,0 +1,27 @@
+# Core ML & Data Processing (compatible with Keras 3 model + Python 3.11)
+tensorflow==2.17.1
+numpy>=1.26,<2.0
+pandas>=1.5,<2.0
+scikit-learn>=1.5,<1.6
+
+# Packet capture & flow extraction
+scapy>=2.6.0
+requests>=2.31.0
+# cicflowmeter (0.4.2) declares Python >=3.12 in pyproject.toml; on Python 3.11 install via:
+# pip install --ignore-requires-python --no-deps git+https://github.com/hieulw/cicflowmeter.git
+
+# Web API & Server
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+pydantic-settings>=2.6.0
+
+# Database
+sqlalchemy[asyncio]>=2.0.35
+greenlet>=3.1.0
+aiosqlite>=0.20.0
+
+# Auth & File Handling
+pyjwt>=2.9.0
+argon2-cffi>=23.1.0
+python-multipart>=0.0.18
+aiofiles>=24.1.0
