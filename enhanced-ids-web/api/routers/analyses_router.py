@@ -9,6 +9,8 @@ import uuid
 from pathlib import Path
 from typing import List, Optional
 
+import pandas as pd
+
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import FileResponse
 from sqlalchemy import desc, func, or_, select
@@ -304,3 +306,61 @@ async def download_analysis_csv(
         media_type="text/csv",
         filename=f"analysis_{safe_id}_results.csv",
     )
+
+
+@router.post("/{job_id}/flows/{row_index}/explain", response_model=List[FeatureContribution])
+async def explain_analysis_flow(
+    job_id: str,
+    row_index: int,
+    _user: UserInfo = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    detector: Detector = Depends(get_detector),
+) -> List[FeatureContribution]:
+    """Compute (or return cached) SHAP feature attribution for a single flow row on demand."""
+    safe_id = _validate_job_id(job_id)
+    job = await db.get(AnalysisJob, safe_id)
+    if job is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Analysis not found")
+    if job.status != "completed" or not job.results_csv_path:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Analysis results not ready")
+
+    flow = (
+        await db.execute(
+            select(AnalysisFlow).where(
+                AnalysisFlow.analysis_id == safe_id,
+                AnalysisFlow.row_index == row_index,
+            )
+        )
+    ).scalar_one_or_none()
+    if flow is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Flow not found")
+
+    if flow.top_features_json:
+        return [FeatureContribution(**f) for f in json.loads(flow.top_features_json)]
+
+    csv_path = Path(job.results_csv_path)
+    if not csv_path.is_file():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Result file missing")
+
+    row_df = await asyncio.to_thread(
+        pd.read_csv,
+        csv_path,
+        skiprows=range(1, row_index + 1),
+        nrows=1,
+        low_memory=False,
+    )
+    if row_df.empty:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Flow row not found in CSV")
+
+    cfg_row = await get_or_create_settings_row(db)
+    pred_df = await asyncio.to_thread(
+        detector.predict_df,
+        row_df,
+        cfg_row.benign_boost,
+        None,
+        1,
+    )
+    top_feats = pred_df["top_features"].iloc[0] or []
+    flow.top_features_json = json.dumps(top_feats)
+    await db.commit()
+    return [FeatureContribution(**f) for f in top_feats]

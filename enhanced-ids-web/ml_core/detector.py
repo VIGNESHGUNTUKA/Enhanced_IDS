@@ -314,12 +314,13 @@ class Detector:
         confidences = probs[np.arange(len(probs)), class_ids].tolist()
         flagged = [c != spec.benign_class for c in cls_names]
 
-        # 9. Gradient x input attribution for flagged rows (capped per request)
+        # 9. SHAP attribution for flagged and benign rows (flagged prioritized, capped per request)
         top_feats: List[Optional[List[Dict[str, Any]]]] = [None] * len(chunk)
         n_explained = 0
         if explain_budget > 0:
             flagged_indices = [i for i, is_flag in enumerate(flagged) if is_flag]
-            explain_indices = flagged_indices[:explain_budget]
+            benign_indices = [i for i, is_flag in enumerate(flagged) if not is_flag]
+            explain_indices = (flagged_indices + benign_indices)[:explain_budget]
             if explain_indices:
                 explanations = self._explain_batch(
                     X_model[explain_indices],
@@ -349,11 +350,17 @@ class Detector:
         class_ids: np.ndarray,
         model: Any,
     ) -> List[List[Dict[str, Any]]]:
-        """Gradient x input attribution for the predicted class via tf.GradientTape."""
-        import tensorflow as tf
+        """SHAP feature attribution for the predicted class via shap.GradientExplainer."""
+        import shap
 
         feats = self._spec.selected_feature_names
         results: List[List[Dict[str, Any]]] = []
+
+        explainer = getattr(self, "_shap_explainer", None)
+        if explainer is None:
+            background = np.zeros((1, len(feats), 1), dtype=np.float32)
+            explainer = shap.GradientExplainer(model, background)
+            self._shap_explainer = explainer
 
         for start in range(0, len(X_model), _EXPLAIN_BATCH_SIZE):
             end = min(start + _EXPLAIN_BATCH_SIZE, len(X_model))
@@ -361,36 +368,15 @@ class Detector:
             x_sel_slice = X_selected[start:end]
             cls_slice = class_ids[start:end]
 
-            # pyrefly: ignore[bad-argument-type]
-            x_tf = tf.constant(x_slice, dtype=tf.float32)
-            with tf.GradientTape() as tape:
-                # pyrefly: ignore[bad-argument-type]
-                tape.watch(x_tf)
-                preds = model(x_tf, training=False)
-                indices = tf.stack(
-                    # pyrefly: ignore[bad-argument-type]
-                    [
-                        tf.range(len(cls_slice), dtype=tf.int32),
-                        # pyrefly: ignore[no-matching-overload]
-                        tf.cast(cls_slice, tf.int32),
-                    ],
-                    axis=1,
-                )
-                # pyrefly: ignore[bad-argument-type]
-                target_scores = tf.gather_nd(preds, indices)
-                # pyrefly: ignore[bad-argument-type]
-                scalar_sum = tf.reduce_sum(target_scores)
-
-            # pyrefly: ignore[no-matching-overload]
-            grads = tape.gradient(scalar_sum, x_tf)
-            if grads is None:
-                attrib = x_sel_slice.astype(np.float64)
+            shap_vals = explainer.shap_values(x_slice, nsamples=20)
+            if isinstance(shap_vals, list):
+                sv_arr = np.stack([np.asarray(v, dtype=np.float32) for v in shap_vals], axis=-1)
             else:
-                grads_2d = np.asarray(grads, dtype=np.float32).reshape(len(x_slice), len(feats))
-                attrib = grads_2d * x_sel_slice
+                sv_arr = np.asarray(shap_vals, dtype=np.float32)
 
             for i in range(len(x_slice)):
-                row_attr = attrib[i]
+                cls_idx = int(cls_slice[i])
+                row_attr = sv_arr[i, :, :, cls_idx].reshape(len(feats))
                 top5_idx = np.argsort(np.abs(row_attr))[::-1][:5]
                 results.append(
                     [

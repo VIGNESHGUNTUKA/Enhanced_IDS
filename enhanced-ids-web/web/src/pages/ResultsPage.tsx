@@ -16,6 +16,7 @@ import { AlertTriangle, Download, Loader2, Search, ShieldAlert, X } from 'lucide
 import {
   apiClient,
   downloadResultsCsv,
+  explainAnalysisFlow,
   type AnalysisDetailResponse,
   type FlowRecord,
   type FlowsPageResponse,
@@ -36,6 +37,39 @@ export const ResultsPage: React.FC = () => {
   const [minScore, setMinScore] = useState('');
   const [search, setSearch] = useState('');
   const [selectedFlow, setSelectedFlow] = useState<FlowRecord | null>(null);
+  const [showShap, setShowShap] = useState(false);
+  const [shapLoading, setShapLoading] = useState(false);
+  const [shapError, setShapError] = useState<string | null>(null);
+
+  const handleToggleShap = async () => {
+    if (showShap) {
+      setShowShap(false);
+      return;
+    }
+    setShowShap(true);
+    setShapError(null);
+    if (!selectedFlow || !jobId) return;
+    if (selectedFlow.top_features && selectedFlow.top_features.length > 0) return;
+    setShapLoading(true);
+    try {
+      const features = await explainAnalysisFlow(jobId, selectedFlow.row_index);
+      setSelectedFlow((prev) => (prev ? { ...prev, top_features: features } : prev));
+      setFlowsPage((prev) =>
+        prev
+          ? {
+              ...prev,
+              items: prev.items.map((item) =>
+                item.row_index === selectedFlow.row_index ? { ...item, top_features: features } : item,
+              ),
+            }
+          : prev,
+      );
+    } catch (err) {
+      setShapError(err instanceof Error ? err.message : 'Failed to compute SHAP explanation');
+    } finally {
+      setShapLoading(false);
+    }
+  };
 
   const loadDetail = useCallback(async () => {
     if (!jobId) return;
@@ -608,7 +642,11 @@ export const ResultsPage: React.FC = () => {
                 (flowsPage?.items ?? []).map((flow) => (
                   <tr
                     key={flow.id}
-                    onClick={() => setSelectedFlow(flow)}
+                    onClick={() => {
+                      setSelectedFlow(flow);
+                      setShowShap(false);
+                      setShapError(null);
+                    }}
                     className="hover:bg-slate-800/50 cursor-pointer transition"
                   >
                     <td className="px-4 py-2 font-mono text-slate-400">{flow.row_index}</td>
@@ -732,69 +770,94 @@ export const ResultsPage: React.FC = () => {
               )}
             </div>
 
-            <div className="space-y-3">
-              <div>
-                <h4 className="text-sm font-semibold text-white">
-                  Feature attribution (gradient x input)
-                </h4>
-                <p className="text-xs text-slate-400">
-                  Top 5 selected normalised features contributing to this flow&apos;s predicted class.
-                </p>
-              </div>
+            <button
+              type="button"
+              onClick={handleToggleShap}
+              disabled={shapLoading}
+              className="w-full py-2 px-3 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 disabled:opacity-60 border border-cyan-500/40 text-cyan-300 text-xs font-semibold transition cursor-pointer flex items-center justify-center gap-2"
+            >
+              {shapLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              {shapLoading
+                ? 'Computing SHAP Explanation...'
+                : showShap
+                  ? 'Hide SHAP Explanation'
+                  : 'Explain Prediction with SHAP'}
+            </button>
 
-              {selectedFlow.top_features && selectedFlow.top_features.length > 0 ? (
-                <>
-                  <div className="h-52">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart
-                        data={selectedFlow.top_features}
-                        layout="vertical"
-                        margin={{ top: 4, right: 16, left: 20, bottom: 4 }}
-                      >
-                        <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                        <XAxis type="number" stroke="#94a3b8" fontSize={11} />
-                        <YAxis type="category" dataKey="feature" stroke="#cbd5e1" fontSize={10} width={140} />
-                        <Tooltip
-                          contentStyle={{
-                            backgroundColor: '#0f172a',
-                            borderColor: '#334155',
-                            fontSize: '12px',
-                          }}
-                        />
-                        <Bar dataKey="attribution" name="Attribution" fill="#22d3ee" radius={[0, 4, 4, 0]} />
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
-
-                  <div className="rounded-lg border border-slate-800 overflow-hidden">
-                    <table className="w-full text-xs">
-                      <thead className="bg-slate-950 text-slate-400">
-                        <tr>
-                          <th className="px-3 py-2 text-left">Feature</th>
-                          <th className="px-3 py-2 text-right">Normalised Val</th>
-                          <th className="px-3 py-2 text-right">Attribution</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-800 font-mono">
-                        {selectedFlow.top_features.map((tf) => (
-                          <tr key={tf.feature}>
-                            <td className="px-3 py-1.5 text-slate-200 font-sans">{tf.feature}</td>
-                            <td className="px-3 py-1.5 text-right text-slate-300">{tf.value.toFixed(4)}</td>
-                            <td className="px-3 py-1.5 text-right text-cyan-300">
-                              {tf.attribution.toFixed(5)}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </>
-              ) : (
-                <div className="text-xs text-slate-400 rounded-lg border border-slate-800 p-4 bg-slate-950">
-                  No per-flow attribution recorded (either BENIGN flow or beyond the 200-flow per-request cap).
+            {showShap && (
+              <div className="space-y-3">
+                <div>
+                  <h4 className="text-sm font-semibold text-white">
+                    SHAP Feature Attribution
+                  </h4>
+                  <p className="text-xs text-slate-400">
+                    Top 5 selected normalised features contributing to this flow&apos;s predicted class.
+                  </p>
                 </div>
-              )}
-            </div>
+
+                {shapError ? (
+                  <div className="text-xs text-rose-300 rounded-lg border border-rose-500/30 p-3 bg-rose-950/30">
+                    {shapError}
+                  </div>
+                ) : shapLoading ? (
+                  <div className="text-xs text-slate-400 rounded-lg border border-slate-800 p-4 bg-slate-950 flex items-center gap-2">
+                    <Loader2 className="w-4 h-4 animate-spin text-cyan-400" />
+                    Computing SHAP values for Flow #{selectedFlow.row_index}...
+                  </div>
+                ) : selectedFlow.top_features && selectedFlow.top_features.length > 0 ? (
+                  <>
+                    <div className="h-52">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart
+                          data={selectedFlow.top_features}
+                          layout="vertical"
+                          margin={{ top: 4, right: 16, left: 20, bottom: 4 }}
+                        >
+                          <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                          <XAxis type="number" stroke="#94a3b8" fontSize={11} />
+                          <YAxis type="category" dataKey="feature" stroke="#cbd5e1" fontSize={10} width={140} />
+                          <Tooltip
+                            contentStyle={{
+                              backgroundColor: '#0f172a',
+                              borderColor: '#334155',
+                              fontSize: '12px',
+                            }}
+                          />
+                          <Bar dataKey="attribution" name="SHAP Value" fill="#22d3ee" radius={[0, 4, 4, 0]} />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+
+                    <div className="rounded-lg border border-slate-800 overflow-hidden">
+                      <table className="w-full text-xs">
+                        <thead className="bg-slate-950 text-slate-400">
+                          <tr>
+                            <th className="px-3 py-2 text-left">Feature</th>
+                            <th className="px-3 py-2 text-right">Normalised Val</th>
+                            <th className="px-3 py-2 text-right">SHAP</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-800 font-mono">
+                          {selectedFlow.top_features.map((tf) => (
+                            <tr key={tf.feature}>
+                              <td className="px-3 py-1.5 text-slate-200 font-sans">{tf.feature}</td>
+                              <td className="px-3 py-1.5 text-right text-slate-300">{tf.value.toFixed(4)}</td>
+                              <td className="px-3 py-1.5 text-right text-cyan-300">
+                                {tf.attribution.toFixed(5)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                ) : (
+                  <div className="text-xs text-slate-400 rounded-lg border border-slate-800 p-4 bg-slate-950">
+                    No SHAP attribution recorded (beyond the 200-flow per-request cap).
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}

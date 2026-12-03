@@ -54,6 +54,7 @@ export const LiveMonitorPage: React.FC = () => {
   const [wsConnected, setWsConnected] = useState(false);
   const [alertFeed, setAlertFeed] = useState<WsAlertFeedItem[]>([]);
   const [selectedFlow, setSelectedFlow] = useState<LiveFlowEvent | null>(null);
+  const [showShap, setShowShap] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
 
@@ -414,7 +415,7 @@ export const LiveMonitorPage: React.FC = () => {
         <div className="px-5 py-3 border-b border-slate-800 flex items-center justify-between">
           <h2 className="text-sm font-semibold text-white">Recent Live Flows</h2>
           <span className="text-xs text-slate-400">
-            Click a flagged flow for feature attribution (gradient x input)
+            Click any flow to inspect SHAP explanation
           </span>
         </div>
         <div className="overflow-x-auto">
@@ -439,7 +440,10 @@ export const LiveMonitorPage: React.FC = () => {
                 (status?.recent_flows ?? []).slice(0, 30).map((f, idx) => (
                   <tr
                     key={idx}
-                    onClick={() => setSelectedFlow(f)}
+                    onClick={() => {
+                      setSelectedFlow(f);
+                      setShowShap(false);
+                    }}
                     className="hover:bg-slate-800/40 cursor-pointer"
                   >
                     <td className="px-4 py-2 font-mono text-slate-400">
@@ -496,23 +500,64 @@ export const LiveMonitorPage: React.FC = () => {
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <h4 className="text-sm font-semibold text-white">Feature attribution (gradient x input)</h4>
-            {selectedFlow.top_features && selectedFlow.top_features.length > 0 ? (
-              <div className="h-52">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={selectedFlow.top_features} layout="vertical" margin={{ left: 20 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                    <XAxis type="number" stroke="#94a3b8" fontSize={11} />
-                    <YAxis type="category" dataKey="feature" stroke="#cbd5e1" fontSize={10} width={140} />
-                    <Tooltip
-                      contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', fontSize: '12px' }}
-                    />
-                    <Bar dataKey="attribution" fill="#22d3ee" radius={[0, 4, 4, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
+            <button
+              type="button"
+              onClick={() => setShowShap((prev) => !prev)}
+              className="w-full py-2 px-3 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 text-xs font-semibold transition cursor-pointer"
+            >
+              {showShap ? 'Hide SHAP Explanation' : 'Explain Prediction with SHAP'}
+            </button>
+
+            {showShap && (
+              <div className="space-y-3">
+                <div>
+                  <h4 className="text-sm font-semibold text-white">SHAP Feature Attribution</h4>
+                  <p className="text-xs text-slate-400">
+                    Top 5 features contributing to this {selectedFlow.predicted_class} prediction.
+                  </p>
+                </div>
+                {selectedFlow.top_features && selectedFlow.top_features.length > 0 ? (
+                  <>
+                    <div className="h-52">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart data={selectedFlow.top_features} layout="vertical" margin={{ left: 20 }}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                          <XAxis type="number" stroke="#94a3b8" fontSize={11} />
+                          <YAxis type="category" dataKey="feature" stroke="#cbd5e1" fontSize={10} width={140} />
+                          <Tooltip
+                            contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', fontSize: '12px' }}
+                          />
+                          <Bar dataKey="attribution" name="SHAP Value" fill="#22d3ee" radius={[0, 4, 4, 0]} />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                    <div className="rounded-lg border border-slate-800 overflow-hidden">
+                      <table className="w-full text-xs">
+                        <thead className="bg-slate-950 text-slate-400">
+                          <tr>
+                            <th className="px-3 py-2 text-left">Feature</th>
+                            <th className="px-3 py-2 text-right">Norm Val</th>
+                            <th className="px-3 py-2 text-right">SHAP</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-800 font-mono">
+                          {selectedFlow.top_features.map((tf) => (
+                            <tr key={tf.feature}>
+                              <td className="px-3 py-1.5 text-slate-200 font-sans">{tf.feature}</td>
+                              <td className="px-3 py-1.5 text-right text-slate-300">{tf.value.toFixed(4)}</td>
+                              <td className="px-3 py-1.5 text-right text-cyan-300">
+                                {tf.attribution.toFixed(5)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                ) : (
+                  <div className="text-xs text-slate-400">No SHAP attribution recorded for this flow.</div>
+                )}
               </div>
-            ) : (
-              <div className="text-xs text-slate-400">No feature attribution (BENIGN flow).</div>
             )}
           </div>
         </div>

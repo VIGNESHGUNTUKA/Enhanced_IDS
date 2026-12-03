@@ -641,7 +641,7 @@ async def run_analysis_job(
             "timeline": timeline_payload,
             "top_contributing_features": top_contrib_payload,
             "feature_drift": feature_drift_payload,
-            "attribution_method": "feature attribution (gradient x input)",
+            "attribution_method": "SHAP (GradientExplainer)",
         }
 
         evaluation_payload: Optional[Dict[str, Any]] = None

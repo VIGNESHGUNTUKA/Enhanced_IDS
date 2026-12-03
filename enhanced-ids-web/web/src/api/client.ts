@@ -52,6 +52,21 @@ apiClient.use({
   },
 });
 
+export async function explainAnalysisFlow(
+  jobId: string,
+  rowIndex: number,
+): Promise<FeatureContribution[]> {
+  const token = getStoredToken();
+  const resp = await fetch(`/api/analyses/${jobId}/flows/${rowIndex}/explain`, {
+    method: 'POST',
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!resp.ok) {
+    throw new Error(`Failed to compute SHAP explanation (HTTP ${resp.status})`);
+  }
+  return (await resp.json()) as FeatureContribution[];
+}
+
 export interface UploadErrorPayload {
   message: string;
   missingColumns?: string[];
