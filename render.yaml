@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: enhanced-ids
+    runtime: docker
+    dockerfilePath: ./enhanced-ids-web/Dockerfile
+    dockerContext: ./enhanced-ids-web
+    plan: standard
+    healthCheckPath: /healthz
+    envVars:
+      - key: ENV
+        value: production
+      - key: DATA_DIR
+        value: /app/data
+      - key: DATABASE_URL
+        value: sqlite+aiosqlite:////app/data/ids.db
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: ADMIN_USERNAME
+        value: admin
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: ANALYST_USERNAME
+        value: analyst
+      - key: ANALYST_PASSWORD
+        sync: false
+      - key: CORS_ORIGINS
+        value: "*"

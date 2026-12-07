@@ -12,7 +12,8 @@ from typing import Optional
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from ml_core import Detector, MissingColumnsError, PreprocessingSpec
 
@@ -160,6 +161,29 @@ def create_app(
     app.include_router(settings_router.router)
     app.include_router(live_router.router)
     app.include_router(alerts_router.router)
+
+    # Serve the built React SPA when bundled (e.g. single-container Render / HF Spaces deploy)
+    app_root = Path(__file__).resolve().parent.parent
+    static_dir = next(
+        (d for d in (app_root / "static", app_root / "web" / "dist") if (d / "index.html").is_file()),
+        None,
+    )
+    if static_dir is not None:
+        assets_dir = static_dir / "assets"
+        if assets_dir.is_dir():
+            app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+
+        index_file = static_dir / "index.html"
+
+        @app.get("/{full_path:path}", include_in_schema=False)
+        async def serve_spa(full_path: str):
+            if full_path.startswith(("api/", "ws/", "healthz", "docs", "redoc", "openapi.json")):
+                raise HTTPException(status_code=404, detail="Not Found")
+            candidate = (static_dir / full_path).resolve()
+            if full_path and candidate.is_file() and candidate.is_relative_to(static_dir.resolve()):
+                return FileResponse(str(candidate))
+            return FileResponse(str(index_file))
+
     return app
 
 
